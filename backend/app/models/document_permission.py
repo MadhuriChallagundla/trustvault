@@ -20,7 +20,6 @@ class DocumentPermission(db.Model):
             "permission IN ('VIEW', 'DOWNLOAD')",
             name="ck_document_permissions_level",
         ),
-        {"mysql_engine": "InnoDB", "mysql_charset": "utf8mb4"},
     )
 
     id = db.Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))

@@ -4,15 +4,14 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import Boolean, CheckConstraint, DateTime, String
-from sqlalchemy.dialects.mysql import DATETIME as MYSQL_DATETIME
 
 from app.extensions import db
 
-UTC_DATETIME = DateTime().with_variant(MYSQL_DATETIME(fsp=6), "mysql")
+UTC_DATETIME = DateTime()
 
 
 def utcnow_naive() -> datetime:
-    """Return current UTC timestamp as naive datetime for MySQL DATETIME storage."""
+    """Return current UTC timestamp as naive datetime for database storage."""
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
@@ -22,7 +21,6 @@ class User(db.Model):
     __tablename__ = "users"
     __table_args__ = (
         CheckConstraint("role IN ('USER', 'ADMIN')", name="ck_users_role"),
-        {"mysql_engine": "InnoDB", "mysql_charset": "utf8mb4"},
     )
 
     id = db.Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))

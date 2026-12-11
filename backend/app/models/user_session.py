@@ -1,4 +1,4 @@
-"""Server-side user session model persisted in MySQL."""
+"""Server-side user session model persisted in PostgreSQL."""
 
 import uuid
 
@@ -12,7 +12,6 @@ class UserSession(db.Model):
     """Server-side session state mapped by SHA-256 hash of the session cookie token."""
 
     __tablename__ = "user_sessions"
-    __table_args__ = {"mysql_engine": "InnoDB", "mysql_charset": "utf8mb4"}
 
     id = db.Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     token_hash = db.Column(String(64), unique=True, nullable=False, index=True)

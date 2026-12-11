@@ -4,7 +4,7 @@ import io
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DBAPIError, InternalError, OperationalError
 
 from app.extensions import db
 from app.models import AuditLog, User
@@ -155,8 +155,8 @@ def test_audit_logs_immutable_via_api_and_mysql_triggers_and_detects_tampering(a
         assert entry is not None
         entry_id = entry.id
 
-        # MySQL BEFORE UPDATE and BEFORE DELETE triggers block direct SQL modification
-        with pytest.raises(OperationalError) as upd_exc:
+        # PostgreSQL BEFORE UPDATE and BEFORE DELETE triggers block direct SQL modification
+        with pytest.raises((OperationalError, InternalError, DBAPIError)) as upd_exc:
             db.session.execute(
                 text("UPDATE audit_logs SET action = 'DOCUMENT_DELETE' WHERE id = :id"),
                 {"id": entry_id},
@@ -164,7 +164,7 @@ def test_audit_logs_immutable_via_api_and_mysql_triggers_and_detects_tampering(a
         assert "append-only" in str(upd_exc.value).lower()
         db.session.rollback()
 
-        with pytest.raises(OperationalError) as del_exc:
+        with pytest.raises((OperationalError, InternalError, DBAPIError)) as del_exc:
             db.session.execute(
                 text("DELETE FROM audit_logs WHERE id = :id"),
                 {"id": entry_id},

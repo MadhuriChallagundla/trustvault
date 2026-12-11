@@ -6,7 +6,7 @@ import io
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DBAPIError, InternalError, OperationalError
 
 from app.extensions import db
 from app.models import AuditLog, User
@@ -299,8 +299,8 @@ def test_g5_tamper_evident_audit_deletion_and_reordering_detection(app):
         second_id = entries[1].id
         third_id = entries[2].id
 
-        # Direct SQL update/delete blocked by MySQL triggers
-        with pytest.raises(OperationalError):
+        # Direct SQL update/delete blocked by PostgreSQL triggers
+        with pytest.raises((OperationalError, InternalError, DBAPIError)):
             db.session.execute(
                 text("DELETE FROM audit_logs WHERE id = :id"), {"id": second_id}
             )

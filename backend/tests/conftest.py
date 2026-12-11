@@ -1,7 +1,10 @@
-"""Shared Pytest fixtures for MySQL-backed TrustVault tests."""
+"""Shared Pytest fixtures for PostgreSQL-backed TrustVault tests."""
+
+import os
+import re
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 
 from app import create_app
 from app.extensions import db
@@ -32,20 +35,44 @@ class InMemoryPrivateStorage:
         self.objects.pop(storage_key, None)
 
 
+def _safe_test_schema() -> str:
+    raw = os.getenv("TEST_DB_SCHEMA", "trustvault_test").strip()
+    if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", raw):
+        raise RuntimeError(f"Invalid TEST_DB_SCHEMA name: {raw!r}")
+    if raw.lower() == "public":
+        raise RuntimeError(
+            "TEST_DB_SCHEMA must not be 'public' so test isolation never modifies production tables."
+        )
+    return raw
+
+
 @pytest.fixture(scope="session")
 def app():
-    """Create a Flask app configured for MySQL-backed integration testing."""
+    """Create a Flask app configured for isolated PostgreSQL integration testing."""
     app = create_app("testing")
     uri = app.config.get("SQLALCHEMY_DATABASE_URI")
-    if not uri or not uri.startswith("mysql"):
+    if not uri or not uri.startswith("postgresql"):
         pytest.fail(
-            "TEST_DATABASE_URL must be configured in .env pointing to a MySQL test database "
-            "(e.g. mysql+pymysql://user:pass@localhost:3306/trustvault_test)."
+            "TEST_DATABASE_URL must be configured in .env pointing to a PostgreSQL database "
+            "(e.g. postgresql+psycopg://...)."
         )
 
+    test_schema = _safe_test_schema()
     app.extensions["storage_backend"] = InMemoryPrivateStorage()
 
     with app.app_context():
+        # Create isolated test schema if needed and bind search_path on every pooled connection
+        with db.engine.begin() as conn:
+            conn.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{test_schema}"'))
+
+        @event.listens_for(db.engine, "connect")
+        def _set_search_path(dbapi_conn, _connection_record):
+            with dbapi_conn.cursor() as cur:
+                cur.execute(f'SET search_path TO "{test_schema}"')
+
+        # Dispose initial connections so all pooled connections pick up the test search_path
+        db.engine.dispose()
+
         db.session.execute(text("SELECT 1"))
         db.session.commit()
         db.drop_all()
@@ -60,16 +87,12 @@ def app():
 
 @pytest.fixture(autouse=True)
 def clean_tables(app):
-    """Reset tables and mock storage between tests while keeping audit triggers intact."""
+    """Truncate test-schema tables between tests while keeping audit triggers intact."""
     with app.app_context():
         app.extensions["storage_backend"].clear()
-        db.session.execute(text("SET FOREIGN_KEY_CHECKS = 0"))
-        for table in reversed(db.metadata.sorted_tables):
-            if table.name == "audit_logs":
-                db.session.execute(text("TRUNCATE TABLE `audit_logs`"))
-            else:
-                db.session.execute(table.delete())
-        db.session.execute(text("SET FOREIGN_KEY_CHECKS = 1"))
+        table_list = ", ".join(f'"{t.name}"' for t in reversed(db.metadata.sorted_tables))
+        if table_list:
+            db.session.execute(text(f"TRUNCATE TABLE {table_list} RESTART IDENTITY CASCADE"))
         db.session.commit()
         db.session.remove()
         yield

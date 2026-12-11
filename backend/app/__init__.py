@@ -9,7 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from app.config import CONFIG_MAP
+from app.config import CONFIG_MAP, is_localhost_uri
 from app.extensions import csrf, db, limiter, migrate
 from app.utils.session_interface import MySQLSessionInterface
 
@@ -36,8 +36,13 @@ def create_app(
             or flask_app.config["SECRET_KEY"] == "dev-insecure-change-me"
         ):
             raise RuntimeError("SECRET_KEY must be set to a strong secret in production.")
-        if not flask_app.config.get("SQLALCHEMY_DATABASE_URI"):
+        prod_uri = flask_app.config.get("SQLALCHEMY_DATABASE_URI")
+        if not prod_uri:
             raise RuntimeError("DATABASE_URL must be set in production.")
+        if is_localhost_uri(prod_uri):
+            raise RuntimeError(
+                "Production DATABASE_URL cannot point to localhost or loopback addresses."
+            )
         flask_app.wsgi_app = ProxyFix(
             flask_app.wsgi_app, x_for=1, x_proto=1, x_host=1
         )
@@ -45,7 +50,7 @@ def create_app(
         missing_var = "TEST_DATABASE_URL" if env_name == "testing" else "DATABASE_URL"
         raise RuntimeError(
             f"{missing_var} is not set. Create D:\\TrustVault\\.env from .env.example "
-            f"and configure your MySQL connection string."
+            f"and configure your Supabase PostgreSQL connection string."
         )
 
     flask_app.session_interface = MySQLSessionInterface()

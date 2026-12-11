@@ -9,12 +9,11 @@ from app.models.user import UTC_DATETIME, utcnow_naive
 
 
 class Document(db.Model):
-    """Confidential document metadata persisted in MySQL."""
+    """Confidential document metadata persisted in PostgreSQL."""
 
     __tablename__ = "documents"
     __table_args__ = (
         CheckConstraint("size_bytes > 0", name="ck_documents_size_positive"),
-        {"mysql_engine": "InnoDB", "mysql_charset": "utf8mb4"},
     )
 
     id = db.Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))

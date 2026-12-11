@@ -1,6 +1,6 @@
 # TrustVault
 
-A production-quality confidential document-sharing web application built with **React, Vite, Tailwind CSS, Flask, MySQL 8, and private Supabase Storage**.
+A production-quality confidential document-sharing web application built with **React, Vite, Tailwind CSS, Flask, Supabase PostgreSQL (Psycopg 3), and private Supabase Storage**.
 
 TrustVault enforces all authentication, permission checks (`VIEW` vs `DOWNLOAD`), immediate access revocation, and tamper-evident audit logging on the backend—never trusting client-side checks or exposing public storage URLs.
 
@@ -13,7 +13,7 @@ Conventional file-sharing tools frequently rely on guessable or long-lived file 
 1. Storing all files inside a **private Supabase Storage bucket** behind non-predictable UUID object keys.
 2. Streaming every file exclusively through **authenticated Flask endpoints** (`/view` and `/download`) after real-time database authorisation.
 3. Enforcing **immediate revocation** on the next server request with `Cache-Control: no-store` headers and zero signed storage URLs.
-4. Recording security-relevant events in a **MySQL-trigger-protected, SHA-256 hash-chained audit trail** written atomically inside the same database transaction.
+4. Recording security-relevant events in a **PostgreSQL-trigger-protected, SHA-256 hash-chained audit trail** written atomically inside the same database transaction.
 
 ---
 
@@ -24,11 +24,11 @@ Browser (React + Vite + Tailwind + Axios)
    │  HTTPS + HttpOnly SameSite=Lax Session Cookie + X-CSRFToken
    ▼
 Flask Web Service (backend/app/)
-   ├── MySQLSessionInterface (opaque cookie token -> SHA-256 lookup in user_sessions)
+   ├── Server-Side Session Interface (opaque cookie token -> SHA-256 lookup in user_sessions)
    ├── Argon2id Auth + Flask-Limiter + Flask-WTF CSRF
    ├── Centralised Permission Service (OWNER / VIEW / DOWNLOAD / ADMIN)
-   ├── Transactional Audit Service (InnoDB row lock + SHA-256 hash chain)
-   ├── MySQL 8 Database (users, documents, document_permissions, audit_logs, triggers)
+   ├── Transactional Audit Service (PostgreSQL FOR UPDATE row lock + SHA-256 hash chain)
+   ├── Supabase PostgreSQL (users, documents, document_permissions, audit_logs, triggers)
    └── Private Storage Client (httpx + SUPABASE_SERVICE_ROLE_KEY -> Private Bucket)
 ```
 
@@ -40,10 +40,10 @@ In production, Flask serves the compiled `frontend/dist` SPA bundle under the sa
 
 - **Frontend:** React 18, Vite 6, JavaScript, Tailwind CSS 3, React Router 6, Axios
 - **Backend:** Python 3.12, Flask 3.1, Flask-SQLAlchemy, Flask-Migrate, Argon2id (`argon2-cffi`), Flask-WTF (CSRF), Flask-Limiter, Gunicorn
-- **Database:** MySQL 8 (`PyMySQL` + `cryptography`, InnoDB `BEFORE UPDATE`/`BEFORE DELETE` triggers)
+- **Database:** Supabase PostgreSQL (`psycopg` 3 driver, PL/pgSQL `BEFORE UPDATE`/`BEFORE DELETE` triggers)
 - **Storage:** Supabase Storage (private bucket accessed strictly via server-side service role key)
-- **Testing:** Pytest against real MySQL 8 (`trustvault_test`)
-- **Deployment:** Render Web Service + Managed Cloud MySQL 8 + Supabase Storage
+- **Testing:** Pytest against PostgreSQL (`trustvault_test` isolated schema)
+- **Deployment:** Render Web Service + Supabase PostgreSQL + Supabase Storage
 
 ---
 
@@ -65,11 +65,10 @@ Configure `D:\TrustVault\.env` (never commit `.env` to Git):
 |----------|-------------|
 | `FLASK_ENV` | `development` locally, `production` on Render |
 | `SECRET_KEY` | 64-char random hex string (`python -c "import secrets; print(secrets.token_hex(32))"`) |
-| `DATABASE_URL` | MySQL 8 URI (`mysql+pymysql://...` or `mysql://...?ssl-mode=REQUIRED`) |
-| `TEST_DATABASE_URL` | Dedicated MySQL 8 test database URI (`trustvault_test`) |
-| `MYSQL_SSL_REQUIRED` | `true` for TLS-secured Cloud MySQL |
-| `MYSQL_SSL_CA` | Path to CA certificate file (e.g., `backend/certs/ca.pem`) |
-| `MYSQL_SSL_CA_PEM` | Inline CA PEM content (recommended on Render) |
+| `DATABASE_URL` | Supabase PostgreSQL URI (`postgresql://...` -> normalized to `postgresql+psycopg://`) |
+| `TEST_DATABASE_URL` | PostgreSQL test connection URI |
+| `TEST_DB_SCHEMA` | Isolated test schema (`trustvault_test`, never `public`) |
+| `DB_SSLMODE` | PostgreSQL SSL mode (`require` for Supabase) |
 | `SUPABASE_URL` | Supabase Project URL (`https://<project>.supabase.co`) |
 | `SUPABASE_SERVICE_ROLE_KEY` | Backend-only Supabase `service_role` key |
 | `SUPABASE_BUCKET` | Private bucket name (default: `trustvault-documents`) |
@@ -77,7 +76,7 @@ Configure `D:\TrustVault\.env` (never commit `.env` to Git):
 | `MAX_CONTENT_LENGTH_MB` | Upload size limit in MB (default: `10`) |
 
 ### 3. Database Setup & Migrations
-Ensure `trustvault` and `trustvault_test` databases exist in MySQL 8, then apply migrations:
+Set `DATABASE_URL` in `.env` to your Supabase PostgreSQL URI, then apply migrations:
 ```powershell
 cd backend
 .\venv\Scripts\flask.exe --app run.py db upgrade
@@ -183,10 +182,10 @@ Security guarantees tested:
    - **Build Command:** `cd frontend && npm ci && npm run build && cd ../backend && pip install -r requirements.txt`
    - **Start Command:** `cd backend && flask --app run.py db upgrade && gunicorn run:app --bind 0.0.0.0:$PORT --workers 1 --threads 4`
 3. Set Environment Variables in Render:
-   - `FLASK_ENV=production`, `FLASK_APP=run.py`
+   - `FLASK_ENV=production`, `FLASK_APP=run.py`, `PYTHON_VERSION=3.12.5`
    - `SECRET_KEY` (generated)
-   - `DATABASE_URL` (Cloud MySQL URI pointing to `trustvault`)
-   - `MYSQL_SSL_REQUIRED=true` and `MYSQL_SSL_CA_PEM` (contents of your Aiven `ca.pem`)
+   - `DATABASE_URL` (your Supabase PostgreSQL connection string — never `localhost`)
+   - `DB_SSLMODE=require`
    - `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_BUCKET=trustvault-documents`
    - `SESSION_COOKIE_SECURE=true`, `SESSION_COOKIE_SAMESITE=Lax`
 4. Open the Render Shell once deployed to create your `ADMIN` account:

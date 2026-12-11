@@ -5,8 +5,6 @@ import json
 import uuid
 from datetime import datetime
 
-from sqlalchemy import func
-
 from app.extensions import db
 from app.models.audit_log import AuditChainState, AuditLog, GENESIS_HASH
 from app.models.document import Document
@@ -179,10 +177,7 @@ def list_audit_logs_for_user(
             owned_check = (
                 AuditLog.query.filter(
                     AuditLog.document_id == document_id,
-                    func.json_unquote(
-                        func.json_extract(AuditLog.event_metadata, "$.owner_id")
-                    )
-                    == user.id,
+                    AuditLog.event_metadata["owner_id"].as_string() == user.id,
                 ).first()
             )
             if owned_check is None:
@@ -196,10 +191,7 @@ def list_audit_logs_for_user(
     owned_doc_ids = [
         row[0] for row in db.session.query(Document.id).filter_by(owner_id=user.id).all()
     ]
-    owner_meta_filter = (
-        func.json_unquote(func.json_extract(AuditLog.event_metadata, "$.owner_id"))
-        == user.id
-    )
+    owner_meta_filter = AuditLog.event_metadata["owner_id"].as_string() == user.id
     if owned_doc_ids:
         query = query.filter(
             AuditLog.document_id.in_(owned_doc_ids) | owner_meta_filter

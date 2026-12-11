@@ -1,13 +1,9 @@
-"""Application configuration classes for TrustVault."""
+"""Application configuration classes for TrustVault (Supabase PostgreSQL + Psycopg 3)."""
 
-import base64
 import os
-import re
-import ssl
-import textwrap
 from datetime import timedelta
 from pathlib import Path
-from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qsl, urlparse, urlunparse
 
 from dotenv import load_dotenv
 
@@ -15,103 +11,68 @@ from dotenv import load_dotenv
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(PROJECT_ROOT / ".env")
 
-_PEM_BLOCK_RE = re.compile(
-    r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----",
-    re.DOTALL,
-)
 
-
-def _normalize_pem_text(raw: str) -> str:
-    """Normalize raw, \\n-escaped, space-flattened, or base64-encoded PEM certificates."""
-    cleaned = raw.strip().strip('"').strip("'").replace("\\n", "\n").replace("\\r", "")
-
-    if "-----BEGIN CERTIFICATE-----" not in cleaned:
-        try:
-            decoded = base64.b64decode(re.sub(r"\s+", "", cleaned), validate=True).decode(
-                "utf-8", errors="ignore"
-            )
-            if "-----BEGIN CERTIFICATE-----" in decoded:
-                cleaned = decoded
-        except Exception:
-            pass
-
-    blocks = _PEM_BLOCK_RE.findall(cleaned)
-    if not blocks:
-        raise ValueError(
-            "MYSQL_SSL_CA_PEM does not contain a PEM certificate "
-            "(expected '-----BEGIN CERTIFICATE-----...-----END CERTIFICATE-----' or base64-encoded PEM)."
-        )
-
-    formatted_blocks = []
-    for body in blocks:
-        compact = re.sub(r"\s+", "", body)
-        wrapped = "\n".join(textwrap.wrap(compact, 64))
-        formatted_blocks.append(
-            f"-----BEGIN CERTIFICATE-----\n{wrapped}\n-----END CERTIFICATE-----"
-        )
-    return "\n".join(formatted_blocks) + "\n"
-
-
-def _parse_mysql_uri(uri: str | None) -> tuple[str | None, bool]:
-    """Normalize mysql:// to mysql+pymysql:// and strip unsupported ssl-mode query params."""
+def normalize_postgres_uri(uri: str | None) -> str | None:
+    """Normalize postgres:// or postgresql:// URIs to use the Psycopg 3 driver."""
     if not uri:
-        return None, False
+        return None
+    cleaned = uri.strip()
+    if cleaned.startswith("postgres://"):
+        return cleaned.replace("postgres://", "postgresql+psycopg://", 1)
+    if cleaned.startswith("postgresql+psycopg2://"):
+        return cleaned.replace("postgresql+psycopg2://", "postgresql+psycopg://", 1)
+    if cleaned.startswith("postgresql://"):
+        return cleaned.replace("postgresql://", "postgresql+psycopg://", 1)
+    return cleaned
 
-    if uri.startswith("mysql://"):
-        uri = uri.replace("mysql://", "mysql+pymysql://", 1)
 
+def is_localhost_uri(uri: str | None) -> bool:
+    """Return True if URI is missing or targets a loopback/localhost host."""
+    if not uri:
+        return True
     parsed = urlparse(uri)
-    query_items = parse_qsl(parsed.query, keep_blank_values=True)
-    ssl_required = os.getenv("MYSQL_SSL_REQUIRED", "false").lower() == "true"
-    filtered_items: list[tuple[str, str]] = []
-
-    for key, value in query_items:
-        lower_key = key.lower()
-        if lower_key in ("ssl-mode", "ssl_mode"):
-            if value.upper() in ("REQUIRED", "VERIFY_CA", "VERIFY_IDENTITY"):
-                ssl_required = True
-            continue
-        filtered_items.append((key, value))
-
-    cleaned = urlunparse(parsed._replace(query=urlencode(filtered_items)))
-    return cleaned, ssl_required
+    host = (parsed.hostname or "").strip().lower()
+    return host in ("", "localhost", "127.0.0.1", "::1")
 
 
-def _build_engine_options(ssl_required: bool) -> dict:
-    """Build SQLAlchemy engine options with optional TLS for cloud MySQL."""
-    options: dict = {
-        "pool_pre_ping": True,
-        "pool_recycle": 45,
+def _uri_has_sslmode(uri: str | None) -> bool:
+    if not uri:
+        return False
+    parsed = urlparse(uri)
+    return any(k.lower() == "sslmode" for k, _ in parse_qsl(parsed.query))
+
+
+def build_engine_options(uri: str | None, *, is_production: bool = False) -> dict:
+    """Build SQLAlchemy engine options compatible with Supabase PostgreSQL & PgBouncer."""
+    connect_args: dict = {
+        # Disable server-side prepared statements for Supabase Transaction Pooler (port 6543) compatibility
+        "prepare_threshold": None,
     }
-    ssl_ca = os.getenv("MYSQL_SSL_CA", "").strip()
-    ssl_ca_pem = os.getenv("MYSQL_SSL_CA_PEM", "").strip()
 
-    if ssl_ca:
-        ca_path = Path(ssl_ca)
-        if not ca_path.is_absolute():
-            ca_path = PROJECT_ROOT / ca_path
-        if ca_path.is_file():
-            options["connect_args"] = {"ssl": {"ca": str(ca_path)}}
-            return options
+    if uri and not _uri_has_sslmode(uri):
+        env_sslmode = os.getenv("DB_SSLMODE", "").strip()
+        if env_sslmode:
+            connect_args["sslmode"] = env_sslmode
+        elif is_production or not is_localhost_uri(uri):
+            connect_args["sslmode"] = "require"
 
-    if ssl_ca_pem:
-        pem_text = _normalize_pem_text(ssl_ca_pem)
-        ctx = ssl.create_default_context(cadata=pem_text)
-        options["connect_args"] = {"ssl": ctx}
-    elif ssl_required:
-        try:
-            import certifi
+    ssl_root_cert = os.getenv("DB_SSL_ROOT_CERT", "").strip()
+    if ssl_root_cert:
+        cert_path = Path(ssl_root_cert)
+        if not cert_path.is_absolute():
+            cert_path = PROJECT_ROOT / cert_path
+        if cert_path.is_file():
+            connect_args["sslrootcert"] = str(cert_path)
 
-            ctx = ssl.create_default_context(cafile=certifi.where())
-            options["connect_args"] = {"ssl": ctx}
-        except Exception:
-            options["connect_args"] = {"ssl": {}}
-
-    return options
+    return {
+        "pool_pre_ping": True,
+        "pool_recycle": 300,
+        "connect_args": connect_args,
+    }
 
 
-_DEV_URI, _DEV_SSL = _parse_mysql_uri(os.getenv("DATABASE_URL"))
-_TEST_URI, _TEST_SSL = _parse_mysql_uri(os.getenv("TEST_DATABASE_URL"))
+_DEV_URI = normalize_postgres_uri(os.getenv("DATABASE_URL"))
+_TEST_URI = normalize_postgres_uri(os.getenv("TEST_DATABASE_URL"))
 
 
 class BaseConfig:
@@ -121,7 +82,7 @@ class BaseConfig:
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     SQLALCHEMY_ENGINE_OPTIONS = {
         "pool_pre_ping": True,
-        "pool_recycle": 45,
+        "pool_recycle": 300,
     }
 
     # Cookie & Session security defaults
@@ -149,28 +110,28 @@ class DevelopmentConfig(BaseConfig):
 
     DEBUG = True
     SQLALCHEMY_DATABASE_URI = _DEV_URI
-    SQLALCHEMY_ENGINE_OPTIONS = _build_engine_options(_DEV_SSL)
+    SQLALCHEMY_ENGINE_OPTIONS = build_engine_options(_DEV_URI, is_production=False)
 
 
 class TestingConfig(BaseConfig):
-    """Automated MySQL-backed test configuration."""
+    """Automated PostgreSQL-backed test configuration."""
 
     TESTING = True
     WTF_CSRF_ENABLED = False
     SQLALCHEMY_DATABASE_URI = _TEST_URI
-    SQLALCHEMY_ENGINE_OPTIONS = _build_engine_options(_TEST_SSL)
+    SQLALCHEMY_ENGINE_OPTIONS = build_engine_options(_TEST_URI, is_production=False)
     RATELIMIT_ENABLED = False
 
 
 class ProductionConfig(BaseConfig):
-    """Hardened production configuration for Render deployment."""
+    """Hardened production configuration for Render + Supabase PostgreSQL."""
 
     DEBUG = False
     SESSION_COOKIE_SECURE = True
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = os.getenv("SESSION_COOKIE_SAMESITE", "Lax")
     SQLALCHEMY_DATABASE_URI = _DEV_URI
-    SQLALCHEMY_ENGINE_OPTIONS = _build_engine_options(_DEV_SSL or True)
+    SQLALCHEMY_ENGINE_OPTIONS = build_engine_options(_DEV_URI, is_production=True)
 
 
 CONFIG_MAP = {

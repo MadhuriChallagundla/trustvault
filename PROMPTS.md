@@ -136,3 +136,19 @@ This file records actual prompts, architectural decisions, AI-identified issues 
 - Added `ProxyFix(x_for=1, x_proto=1, x_host=1)` in [backend/app/__init__.py](file:///D:/TrustVault/backend/app/__init__.py) for production deployments behind Render's TLS reverse proxy.
 - Verified live private Supabase Storage roundtrip (`upload` -> `download` -> public URL HTTP `400` rejection -> `delete`) against bucket `trustvault-documents` (`PUBLIC=False`).
 - Re-verified `test_stage10_spa.py` (`1 passed in 7.86s`).
+
+---
+
+## Session 1 — Migration to Supabase PostgreSQL (Psycopg 3)
+
+### Prompt & Architectural Change
+- User obtained a **Supabase PostgreSQL** connection string and instructed configuring the Flask backend to use Supabase PostgreSQL (`DATABASE_URL` + `psycopg` 3) instead of MySQL while preserving all models, auth, permissions, sharing, revocation, Supabase private storage, existing migrations, and tamper-evident audit logs, and blocking `localhost` fallback in production.
+- **Changes implemented:**
+  1. Replaced `PyMySQL` with `psycopg[binary]==3.2.4` in [backend/requirements.txt](file:///D:/TrustVault/backend/requirements.txt).
+  2. Updated [backend/app/config.py](file:///D:/TrustVault/backend/app/config.py) with `normalize_postgres_uri()` (`postgres://`/`postgresql://` -> `postgresql+psycopg://`), `is_localhost_uri()`, and `build_engine_options()` (`sslmode="require"` for non-localhost/production and `prepare_threshold=None` for Supabase PgBouncer transaction pooler compatibility).
+  3. Updated [backend/app/__init__.py](file:///D:/TrustVault/backend/app/__init__.py) to reject missing or `localhost` `DATABASE_URL` in `production` mode.
+  4. Cleaned MySQL-specific table arguments and dialect types from [backend/app/models/](file:///D:/TrustVault/backend/app/models/__init__.py) while preserving all tables, constraints, and relationships.
+  5. Replaced MySQL-only `json_extract`/`json_unquote` in [backend/app/services/audit_service.py](file:///D:/TrustVault/backend/app/services/audit_service.py) with PostgreSQL-compatible `AuditLog.event_metadata["owner_id"].as_string()`.
+  6. Updated [backend/app/utils/db_triggers.py](file:///D:/TrustVault/backend/app/utils/db_triggers.py) to install PostgreSQL PL/pgSQL `prevent_audit_log_mutation()` `BEFORE UPDATE` / `BEFORE DELETE` triggers on `audit_logs`.
+  7. Preserved all 3 existing migrations and made [42d89340c3e5_audit_log_immutability_and_triggers.py](file:///D:/TrustVault/backend/migrations/versions/42d89340c3e5_audit_log_immutability_and_triggers.py) dialect-aware for PostgreSQL (`ON CONFLICT DO NOTHING`, dynamic FK discovery, PL/pgSQL triggers).
+  8. Updated [backend/tests/conftest.py](file:///D:/TrustVault/backend/tests/conftest.py) to isolate tests in a dedicated `TEST_DB_SCHEMA=trustvault_test` schema so `public` tables are never dropped or modified, and updated trigger exception assertions in Stage 8–9 tests.

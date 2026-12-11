@@ -1,4 +1,4 @@
-"""MySQL-backed server-side Flask session interface."""
+"""Database-backed server-side Flask session interface (PostgreSQL)."""
 
 import secrets
 from datetime import timedelta

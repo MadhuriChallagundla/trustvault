@@ -20,10 +20,8 @@ services:
         generateValue: true
       - key: DATABASE_URL
         sync: false
-      - key: MYSQL_SSL_REQUIRED
-        value: "true"
-      - key: MYSQL_SSL_CA_PEM
-        sync: false
+      - key: DB_SSLMODE
+        value: require
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
