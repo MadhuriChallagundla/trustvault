@@ -8,8 +8,10 @@ services:
       cd ../backend && pip install -r requirements.txt
     startCommand: >-
       cd backend && flask --app run.py db upgrade &&
-      gunicorn run:app --bind 0.0.0.0:$PORT --workers 2 --threads 4
+      gunicorn run:app --bind 0.0.0.0:$PORT --workers 1 --threads 4
     envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.5
       - key: FLASK_ENV
         value: production
       - key: FLASK_APP

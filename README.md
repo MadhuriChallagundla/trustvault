@@ -181,7 +181,7 @@ Security guarantees tested:
 1. Push this project to a **PRIVATE GitHub repository** (confirm `.env` and `backend/certs/` are ignored).
 2. In Render, create a new **Web Service** (or Blueprint using [render.yaml](file:///D:/TrustVault/render.yaml)):
    - **Build Command:** `cd frontend && npm ci && npm run build && cd ../backend && pip install -r requirements.txt`
-   - **Start Command:** `cd backend && flask --app run.py db upgrade && gunicorn run:app --bind 0.0.0.0:$PORT --workers 2 --threads 4`
+   - **Start Command:** `cd backend && flask --app run.py db upgrade && gunicorn run:app --bind 0.0.0.0:$PORT --workers 1 --threads 4`
 3. Set Environment Variables in Render:
    - `FLASK_ENV=production`, `FLASK_APP=run.py`
    - `SECRET_KEY` (generated)
