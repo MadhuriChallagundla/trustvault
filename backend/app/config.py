@@ -1,7 +1,10 @@
 """Application configuration classes for TrustVault."""
 
+import base64
 import os
+import re
 import ssl
+import textwrap
 from datetime import timedelta
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
@@ -11,6 +14,42 @@ from dotenv import load_dotenv
 # Load .env from project root (D:\TrustVault\.env) if present
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(PROJECT_ROOT / ".env")
+
+_PEM_BLOCK_RE = re.compile(
+    r"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----",
+    re.DOTALL,
+)
+
+
+def _normalize_pem_text(raw: str) -> str:
+    """Normalize raw, \\n-escaped, space-flattened, or base64-encoded PEM certificates."""
+    cleaned = raw.strip().strip('"').strip("'").replace("\\n", "\n").replace("\\r", "")
+
+    if "-----BEGIN CERTIFICATE-----" not in cleaned:
+        try:
+            decoded = base64.b64decode(re.sub(r"\s+", "", cleaned), validate=True).decode(
+                "utf-8", errors="ignore"
+            )
+            if "-----BEGIN CERTIFICATE-----" in decoded:
+                cleaned = decoded
+        except Exception:
+            pass
+
+    blocks = _PEM_BLOCK_RE.findall(cleaned)
+    if not blocks:
+        raise ValueError(
+            "MYSQL_SSL_CA_PEM does not contain a PEM certificate "
+            "(expected '-----BEGIN CERTIFICATE-----...-----END CERTIFICATE-----' or base64-encoded PEM)."
+        )
+
+    formatted_blocks = []
+    for body in blocks:
+        compact = re.sub(r"\s+", "", body)
+        wrapped = "\n".join(textwrap.wrap(compact, 64))
+        formatted_blocks.append(
+            f"-----BEGIN CERTIFICATE-----\n{wrapped}\n-----END CERTIFICATE-----"
+        )
+    return "\n".join(formatted_blocks) + "\n"
 
 
 def _parse_mysql_uri(uri: str | None) -> tuple[str | None, bool]:
@@ -56,7 +95,7 @@ def _build_engine_options(ssl_required: bool) -> dict:
             return options
 
     if ssl_ca_pem:
-        pem_text = ssl_ca_pem.strip().strip('"').strip("'").replace("\\n", "\n")
+        pem_text = _normalize_pem_text(ssl_ca_pem)
         ctx = ssl.create_default_context(cadata=pem_text)
         options["connect_args"] = {"ssl": ctx}
     elif ssl_required:
