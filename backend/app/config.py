@@ -51,9 +51,12 @@ def _build_engine_options(ssl_required: bool) -> dict:
         ca_path = Path(ssl_ca)
         if not ca_path.is_absolute():
             ca_path = PROJECT_ROOT / ca_path
-        options["connect_args"] = {"ssl": {"ca": str(ca_path)}}
-    elif ssl_ca_pem:
-        pem_text = ssl_ca_pem.replace("\\n", "\n")
+        if ca_path.is_file():
+            options["connect_args"] = {"ssl": {"ca": str(ca_path)}}
+            return options
+
+    if ssl_ca_pem:
+        pem_text = ssl_ca_pem.strip().strip('"').strip("'").replace("\\n", "\n")
         ctx = ssl.create_default_context(cadata=pem_text)
         options["connect_args"] = {"ssl": ctx}
     elif ssl_required:
