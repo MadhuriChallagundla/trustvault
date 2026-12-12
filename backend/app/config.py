@@ -75,6 +75,16 @@ _DEV_URI = normalize_postgres_uri(os.getenv("DATABASE_URL"))
 _TEST_URI = normalize_postgres_uri(os.getenv("TEST_DATABASE_URL"))
 
 
+def parse_frontend_origins(raw: str | None) -> list[str]:
+    """Parse comma-separated allowed frontend origins (no trailing slashes)."""
+    if not raw:
+        return []
+    return [item.strip().rstrip("/") for item in raw.split(",") if item.strip()]
+
+
+_PROD_ORIGINS = parse_frontend_origins(os.getenv("FRONTEND_ORIGINS"))
+
+
 class BaseConfig:
     """Shared defaults across all environments."""
 
@@ -92,6 +102,10 @@ class BaseConfig:
     PERMANENT_SESSION_LIFETIME = timedelta(
         minutes=int(os.getenv("SESSION_LIFETIME_MINUTES", "60"))
     )
+
+    # Allow cross-origin HTTPS SPAs (e.g., Vercel -> Render) to validate via X-CSRFToken header
+    WTF_CSRF_SSL_STRICT = False
+    FRONTEND_ORIGINS = _PROD_ORIGINS
 
     # Request size limit (default 10 MB)
     MAX_CONTENT_LENGTH = int(os.getenv("MAX_CONTENT_LENGTH_MB", "10")) * 1024 * 1024
@@ -111,6 +125,9 @@ class DevelopmentConfig(BaseConfig):
     DEBUG = True
     SQLALCHEMY_DATABASE_URI = _DEV_URI
     SQLALCHEMY_ENGINE_OPTIONS = build_engine_options(_DEV_URI, is_production=False)
+    FRONTEND_ORIGINS = parse_frontend_origins(
+        os.getenv("FRONTEND_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
+    )
 
 
 class TestingConfig(BaseConfig):
@@ -129,7 +146,10 @@ class ProductionConfig(BaseConfig):
     DEBUG = False
     SESSION_COOKIE_SECURE = True
     SESSION_COOKIE_HTTPONLY = True
-    SESSION_COOKIE_SAMESITE = os.getenv("SESSION_COOKIE_SAMESITE", "Lax")
+    # Cross-site Vercel -> Render requests require SameSite=None; Secure cookies
+    SESSION_COOKIE_SAMESITE = os.getenv(
+        "SESSION_COOKIE_SAMESITE", "None" if _PROD_ORIGINS else "Lax"
+    )
     SQLALCHEMY_DATABASE_URI = _DEV_URI
     SQLALCHEMY_ENGINE_OPTIONS = build_engine_options(_DEV_URI, is_production=True)
 

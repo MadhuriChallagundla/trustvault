@@ -1,7 +1,7 @@
 import { ArrowLeft, Download, Eye, Share2, ShieldAlert, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import api, { getErrorMessage } from "../api/client";
+import api, { getDownloadUrl, getErrorMessage } from "../api/client";
 import { Alert } from "../components/Alert";
 import { ConfirmModal } from "../components/ConfirmModal";
 import { PermissionBadge } from "../components/PermissionBadge";
@@ -131,7 +131,7 @@ export function DocumentDetailsPage() {
         <div className="flex items-center gap-2.5">
           {canDownload && (
             <a
-              href={`/api/documents/${doc.id}/download`}
+              href={getDownloadUrl(doc.id)}
               className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-4 py-2 text-sm font-semibold text-white transition"
             >
               <Download className="h-4 w-4" />
@@ -225,7 +225,7 @@ export function DocumentDetailsPage() {
       <ConfirmModal
         open={confirmOpen}
         title="Delete Confidential Document?"
-        description={`Permanently delete "${doc.title}" from private storage and MySQL?`}
+        description={`Permanently delete "${doc.title}" from private storage and PostgreSQL?`}
         confirmLabel="Delete Permanently"
         loading={deleting}
         onConfirm={handleDelete}

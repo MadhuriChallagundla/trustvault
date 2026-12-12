@@ -69,6 +69,8 @@ def app():
         def _set_search_path(dbapi_conn, _connection_record):
             with dbapi_conn.cursor() as cur:
                 cur.execute(f'SET search_path TO "{test_schema}"')
+            # Commit immediately so subsequent test rollbacks never revert search_path to public
+            dbapi_conn.commit()
 
         # Dispose initial connections so all pooled connections pick up the test search_path
         db.engine.dispose()

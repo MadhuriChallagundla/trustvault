@@ -3,7 +3,7 @@
 import os
 from pathlib import Path
 
-from flask import Flask, jsonify, send_from_directory
+from flask import Flask, jsonify, make_response, request, send_from_directory
 from flask_wtf.csrf import CSRFError
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -83,8 +83,32 @@ def create_app(
     def handle_rate_limit(exc):
         return jsonify({"error": "Too many requests. Please try again later."}), 429
 
+    @flask_app.before_request
+    def handle_cors_preflight():
+        if request.method == "OPTIONS" and request.path.startswith("/api/"):
+            origin = (request.headers.get("Origin") or "").rstrip("/")
+            allowed = set(flask_app.config.get("FRONTEND_ORIGINS") or [])
+            if origin and origin in allowed:
+                resp = make_response("", 204)
+                return resp
+        return None
+
     @flask_app.after_request
     def apply_security_headers(response):
+        origin = (request.headers.get("Origin") or "").rstrip("/")
+        allowed = set(flask_app.config.get("FRONTEND_ORIGINS") or [])
+        if origin and origin in allowed:
+            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Access-Control-Allow-Credentials"] = "true"
+            response.headers["Access-Control-Allow-Headers"] = (
+                "Content-Type, X-CSRFToken, Authorization"
+            )
+            response.headers["Access-Control-Allow-Methods"] = (
+                "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+            )
+            response.headers["Access-Control-Expose-Headers"] = "Content-Disposition"
+            response.headers.add("Vary", "Origin")
+
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")

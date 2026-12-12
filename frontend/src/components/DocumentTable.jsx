@@ -1,5 +1,6 @@
 import { Download, Eye, FileText, Share2, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
+import { getDownloadUrl } from "../api/client";
 import { formatBytes, formatUtcDate } from "../utils/format";
 import { PermissionBadge } from "./PermissionBadge";
 
@@ -81,7 +82,7 @@ export function DocumentTable({
 
                     {canDownload && (
                       <a
-                        href={`/api/documents/${doc.id}/download`}
+                        href={getDownloadUrl(doc.id)}
                         title="Download document"
                         className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-100"
                       >

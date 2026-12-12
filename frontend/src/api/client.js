@@ -1,7 +1,18 @@
 import axios from "axios";
 
+const rawBase = (import.meta.env.VITE_API_BASE_URL || "").trim().replace(/\/+$/, "");
+export const API_BASE_URL = rawBase
+  ? rawBase.endsWith("/api")
+    ? rawBase
+    : `${rawBase}/api`
+  : "/api";
+
+export function getDownloadUrl(documentId) {
+  return `${API_BASE_URL}/documents/${documentId}/download`;
+}
+
 const api = axios.create({
-  baseURL: "/api",
+  baseURL: API_BASE_URL,
   withCredentials: true,
 });
 

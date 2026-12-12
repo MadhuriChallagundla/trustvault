@@ -152,3 +152,19 @@ This file records actual prompts, architectural decisions, AI-identified issues 
   6. Updated [backend/app/utils/db_triggers.py](file:///D:/TrustVault/backend/app/utils/db_triggers.py) to install PostgreSQL PL/pgSQL `prevent_audit_log_mutation()` `BEFORE UPDATE` / `BEFORE DELETE` triggers on `audit_logs`.
   7. Preserved all 3 existing migrations and made [42d89340c3e5_audit_log_immutability_and_triggers.py](file:///D:/TrustVault/backend/migrations/versions/42d89340c3e5_audit_log_immutability_and_triggers.py) dialect-aware for PostgreSQL (`ON CONFLICT DO NOTHING`, dynamic FK discovery, PL/pgSQL triggers).
   8. Updated [backend/tests/conftest.py](file:///D:/TrustVault/backend/tests/conftest.py) to isolate tests in a dedicated `TEST_DB_SCHEMA=trustvault_test` schema so `public` tables are never dropped or modified, and updated trigger exception assertions in Stage 8–9 tests.
+
+---
+
+## Session 2 — Supabase PostgreSQL Verification & Vercel + Render Cross-Origin Fixes
+
+### Issues Found & Fixed
+1. **Test isolation `search_path` rollback bug in PostgreSQL:** Executing `SET search_path TO "trustvault_test"` inside SQLAlchemy's `connect` listener without `dbapi_conn.commit()` left the `SET` inside an uncommitted transaction, so the first `ROLLBACK` reverted `search_path` to `public` and broke subsequent tests (`ObjectDeletedError`). Fixed by committing `dbapi_conn.commit()` immediately after `SET search_path` in [backend/tests/conftest.py](file:///D:/TrustVault/backend/tests/conftest.py).
+2. **Vercel (Frontend) + Render (Backend) split-origin failures:**
+   - Added [frontend/vercel.json](file:///D:/TrustVault/frontend/vercel.json) SPA rewrite so refreshing client routes on Vercel never returns 404.
+   - Normalized `VITE_API_BASE_URL` and exported `getDownloadUrl()` in [frontend/src/api/client.js](file:///D:/TrustVault/frontend/src/api/client.js), updating hardcoded `/api/documents/.../download` anchor links in [DocumentTable.jsx](file:///D:/TrustVault/frontend/src/components/DocumentTable.jsx) and [DocumentDetailsPage.jsx](file:///D:/TrustVault/frontend/src/pages/DocumentDetailsPage.jsx).
+   - Added explicit origin-checked CORS + `OPTIONS` preflight handling in [backend/app/__init__.py](file:///D:/TrustVault/backend/app/__init__.py), automatic `SESSION_COOKIE_SAMESITE=None` (with `Secure=True`) when `FRONTEND_ORIGINS` is configured in [backend/app/config.py](file:///D:/TrustVault/backend/app/config.py), and `WTF_CSRF_SSL_STRICT=False` so cross-origin `X-CSRFToken` validation succeeds from Vercel.
+
+### Verification
+- `flask --app run.py db upgrade` applied all migrations (`d11d6d31dea2`, `906121164d09`, `42d89340c3e5`) to Supabase PostgreSQL.
+- `npm run build` in `frontend/` succeeded (`8.52s`).
+- Full `pytest -v` suite passed **30/30** tests in `280.27s` against Supabase PostgreSQL (`trustvault_test` isolated schema).
